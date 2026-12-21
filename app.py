@@ -7,6 +7,7 @@ import logging
 import os
 import re
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
@@ -18,6 +19,7 @@ from aiogram.types import (
     ForceReply,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    LinkPreviewOptions,
     Message,
     Update,
 )
@@ -44,16 +46,18 @@ logging.basicConfig(
 logger = logging.getLogger("drgood.vercel")
 
 URGENT_BANNER = (
-    "🚨 <b>Внимание: отмечены потенциально опасные симптомы!</b>\n"
+    "<blockquote>🚨 <b>Внимание: отмечены опасные симптомы.</b>\n"
     "Если состояние резко ухудшается, появилась сильная боль в груди, нехватка воздуха, "
-    "потеря сознания или температура выше 39 °C, <b>немедленно звоните 103 или 112</b>.\n\n"
+    "потеря сознания или температура выше 39 °C, <b>немедленно звоните 103 или 112</b>.</blockquote>\n\n"
 )
 
+NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+
 # Warm-instance cache for seamless follow-ups even without explicit Telegram Reply.
-# For cold starts, replies and ForceReply messages carry full symptom context directly.
+# On cold starts, replies and invisible link markers in ForceReply messages carry full symptom context.
 _WARM_HISTORY: dict[int, list[dict[str, str]]] = {}
 
-_PATH_MARKER_RE = re.compile(r"\[drgood:([0-9.]*)\]")
+_LEGACY_PATH_MARKER_RE = re.compile(r"\[drgood:([0-9.]*)\]")
 
 
 def _webhook_secret_token(bot_token: str) -> str:
@@ -63,10 +67,42 @@ def _webhook_secret_token(bot_token: str) -> str:
     return hashlib.sha256(f"drgood-webhook:{bot_token}".encode("utf-8")).hexdigest()[:32]
 
 
+def _make_hidden_marker(kind: str, encoded_path: str) -> str:
+    """Invisible zero-width text_link anchor that Telegram preserves in reply_to_message.entities."""
+    return f'<a href="https://t.me/?drgood_{kind}={encoded_path}">&#8288;</a>'
+
+
+def _extract_hidden_marker(reply_msg: Message | None) -> tuple[str | None, str]:
+    """Return (kind, encoded_path) where kind is 'det' or 'ask', or (None, '') if not found."""
+    if reply_msg is None:
+        return None, ""
+
+    entities = reply_msg.entities or reply_msg.caption_entities or []
+    for ent in entities:
+        url = getattr(ent, "url", None)
+        if not url:
+            continue
+        parsed = urlparse(url)
+        qs = parse_qs(parsed.query, keep_blank_values=True)
+        if "drgood_det" in qs:
+            return "det", qs["drgood_det"][0]
+        if "drgood_ask" in qs:
+            return "ask", qs["drgood_ask"][0]
+
+    # Backward compatibility with older messages
+    text = reply_msg.text or reply_msg.caption or ""
+    match = _LEGACY_PATH_MARKER_RE.search(text)
+    if match:
+        kind = "det" if "дополнительные детали" in text.lower() else "ask"
+        return kind, match.group(1)
+    return None, ""
+
+
 def _strip_html_tags(text: str) -> str:
     out = text
-    for tag in ("<b>", "</b>", "<i>", "</i>", "<code>", "</code>"):
+    for tag in ("<b>", "</b>", "<i>", "</i>", "<code>", "</code>", "<blockquote>", "</blockquote>"):
         out = out.replace(tag, "")
+    out = re.sub(r"<a\b[^>]*>.*?</a>", "", out)
     return html.unescape(out)
 
 
@@ -79,8 +115,8 @@ def _is_allowed(user_id: int | None, settings: Settings) -> bool:
 def _format_progress_header(answers: list[dict[str, str]]) -> str:
     if not answers:
         return ""
-    chosen = " -> ".join(item["value"] for item in answers)
-    return f"<i>Выбрано: {html.escape(chosen)}</i>\n\n"
+    chosen = " · ".join(item["value"] for item in answers)
+    return f"<blockquote>{html.escape(chosen)}</blockquote>\n\n"
 
 
 def _build_step_keyboard(step_id: str, path: list[int]) -> InlineKeyboardMarkup:
@@ -105,8 +141,8 @@ def _build_details_keyboard(path: list[int]) -> InlineKeyboardMarkup:
     encoded = encode_path(path)
     prev_encoded = encode_path(path[:-1]) if path else ""
     builder = InlineKeyboardBuilder()
-    builder.button(text="✅ Получить совет сейчас", callback_data=f"go:{encoded}")
-    builder.button(text="✍️ Добавить детали текстом / фото", callback_data=f"det:{encoded}")
+    builder.button(text="✅ Получить совет", callback_data=f"go:{encoded}")
+    builder.button(text="✍️ Добавить детали / фото", callback_data=f"det:{encoded}")
     builder.adjust(1)
     builder.row(
         InlineKeyboardButton(text="⬅️ Назад", callback_data=f"p:{prev_encoded}"),
@@ -121,14 +157,13 @@ def _build_free_text_keyboard() -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
-def _build_post_answer_keyboard(path: list[int] | None, show_deep: bool = True) -> InlineKeyboardMarkup:
+def _build_post_answer_keyboard(path: list[int] | None) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     encoded = encode_path(path) if path is not None else ""
-    builder.button(text="💬 Задать доп. вопрос", callback_data=f"ask:{encoded}")
-    if show_deep and path:
-        builder.button(text="🧠 Углубленный разбор (Helium)", callback_data=f"dp:{encoded}")
-    builder.button(text="🩺 Новый опрос", callback_data="p:")
-    builder.adjust(1)
+    builder.row(
+        InlineKeyboardButton(text="💬 Доп. вопрос", callback_data=f"ask:{encoded}"),
+        InlineKeyboardButton(text="🩺 Новый опрос", callback_data="p:"),
+    )
     return builder.as_markup()
 
 
@@ -141,9 +176,19 @@ async def _send_safe_html(
     for idx, chunk in enumerate(chunks):
         markup = reply_markup if idx == len(chunks) - 1 else None
         try:
-            await message.answer(chunk, parse_mode=ParseMode.HTML, reply_markup=markup)
+            await message.answer(
+                chunk,
+                parse_mode=ParseMode.HTML,
+                reply_markup=markup,
+                link_preview_options=NO_PREVIEW,
+            )
         except TelegramBadRequest:
-            await message.answer(_strip_html_tags(chunk), parse_mode=None, reply_markup=markup)
+            await message.answer(
+                _strip_html_tags(chunk),
+                parse_mode=None,
+                reply_markup=markup,
+                link_preview_options=NO_PREVIEW,
+            )
 
 
 async def _download_photo_if_present(message: Message) -> bytes | None:
@@ -164,21 +209,21 @@ def create_stateless_router(settings: Settings, ai_service: GeminiDoctorService)
         if step_id == STEP_FREE_TEXT:
             text = (
                 "✍️ <b>Опишите своими словами, что вас беспокоит.</b>\n"
-                "Отправьте обычное сообщение (можно прикрепить фото)."
+                "Отправьте сообщение в чат (можно прикрепить фото)."
             )
             kb = _build_free_text_keyboard()
         elif step_id == STEP_DETAILS:
             summary = format_symptom_summary(answers)
             text = (
-                f"📋 <b>Собранные данные:</b>\n{html.escape(summary)}\n\n"
-                "Нажмите <b>«Получить совет сейчас»</b> или добавьте детали (возраст, лекарства, фото):"
+                f"📋 <b>Выбранные симптомы:</b>\n<blockquote>{html.escape(summary)}</blockquote>\n\n"
+                "Получить рекомендации сейчас или добавить детали (возраст, лекарства, фото)?"
             )
             kb = _build_details_keyboard(path)
         else:
             step = get_step(step_id)
             prefix = (
-                "👋 Привет! Я <b>DrGood</b>, ваш ИИ-помощник по здоровью.\n"
-                "Ответьте на несколько вопросов, и я подскажу возможные причины, первую помощь и план действий.\n\n"
+                "👋 Привет! Я <b>Добрый Доктор</b>, ваш ИИ-помощник по здоровью.\n"
+                "Ответьте на пару коротких вопросов, и я подскажу, что можно сделать сейчас.\n\n"
                 if greeting
                 else _format_progress_header(answers)
             )
@@ -187,12 +232,12 @@ def create_stateless_router(settings: Settings, ai_service: GeminiDoctorService)
 
         if isinstance(target, CallbackQuery) and target.message:
             try:
-                await target.message.edit_text(text, reply_markup=kb)
+                await target.message.edit_text(text, reply_markup=kb, link_preview_options=NO_PREVIEW)
             except TelegramBadRequest:
-                await target.message.answer(text, reply_markup=kb)
+                await target.message.answer(text, reply_markup=kb, link_preview_options=NO_PREVIEW)
             await target.answer()
         elif isinstance(target, Message):
-            await target.answer(text, reply_markup=kb)
+            await target.answer(text, reply_markup=kb, link_preview_options=NO_PREVIEW)
 
     async def run_consultation(
         message: Message,
@@ -202,18 +247,18 @@ def create_stateless_router(settings: Settings, ai_service: GeminiDoctorService)
         *,
         extra_text: str | None = None,
         image_bytes: bytes | None = None,
-        deep_mode: bool = False,
     ) -> None:
         summary = format_symptom_summary(answers, extra_text)
         urgent = is_urgent_case(answers)
 
         prompt = (
-            "Пользователь прошел первичный опрос симптомов в DrGood:\n"
+            "Первичный опрос симптомов пользователя:\n"
             f"{summary}\n\n"
-            "Подготовь подробный, понятный и безопасный ответ по установленной структуре."
+            "Дай краткий, структурированный и легко читаемый ответ по правилам. "
+            "Не здоровайся и не представляйся. Начни сразу с блока «🩹 Что можно сделать сейчас»."
         )
         if image_bytes:
-            prompt += "\nПользователь также прикрепил фото, учти его в оценке (с оговоркой, что фото не заменяет осмотр)."
+            prompt += "\nПользователь прикрепил фото, учти его аккуратно (с оговоркой, что фото не заменяет осмотр)."
 
         if message.bot:
             await message.bot.send_chat_action(message.chat.id, ChatAction.TYPING)
@@ -223,14 +268,11 @@ def create_stateless_router(settings: Settings, ai_service: GeminiDoctorService)
                 history=[],
                 user_prompt=prompt,
                 image_bytes=image_bytes,
-                deep_mode=deep_mode,
             )
         except Exception as exc:  # noqa: BLE001
             logger.exception("Ошибка Gemini API")
             await message.answer(
-                "⚠️ Не удалось получить ответ от нейросети (возможно, лимит или временный сбой).\n"
-                f"<code>{html.escape(str(exc)[:300])}</code>\n\n"
-                "Попробуйте еще раз через минуту или нажмите /start."
+                "⚠️ Сейчас не удалось получить ответ. Попробуйте еще раз через минуту или нажмите /start."
             )
             return
 
@@ -241,14 +283,10 @@ def create_stateless_router(settings: Settings, ai_service: GeminiDoctorService)
 
         header = URGENT_BANNER if urgent else ""
         body_html = markdown_to_telegram_html(ai_reply.text)
-        footer = (
-            f"\n\n<i>Модель: {html.escape(ai_reply.model_used)} • "
-            "Чтобы задать уточняющий вопрос, нажмите кнопку ниже или ответьте (Reply) на это сообщение.</i>"
-        )
         await _send_safe_html(
             message,
-            header + body_html + footer,
-            reply_markup=_build_post_answer_keyboard(path=path, show_deep=not deep_mode),
+            header + body_html,
+            reply_markup=_build_post_answer_keyboard(path=path),
         )
 
     @router.message(CommandStart())
@@ -263,12 +301,11 @@ def create_stateless_router(settings: Settings, ai_service: GeminiDoctorService)
         if not _is_allowed(message.from_user.id if message.from_user else None, settings):
             return
         await message.answer(
-            "🩺 <b>DrGood: справка</b>\n\n"
+            "🩺 <b>Как пользоваться ботом</b>\n\n"
             "• /start — начать пошаговый опрос симптомов\n"
             "• /ask &lt;вопрос&gt; — сразу задать свободный вопрос\n\n"
-            "После ответа вы можете нажать <b>«💬 Задать доп. вопрос»</b> или просто ответить (Reply) "
-            "на сообщение бота, чтобы уточнить детали (текстом или с фото).\n\n"
-            "⚠️ <i>DrGood это ИИ-помощник и не заменяет врача. В экстренной ситуации звоните 103 или 112.</i>"
+            "После ответа нажмите <b>«💬 Доп. вопрос»</b> или просто напишите уточнение в чат.\n\n"
+            "<i>ИИ-помощник не заменяет врача. В экстренной ситуации звоните 103 или 112.</i>"
         )
 
     @router.message(Command("ask"))
@@ -280,7 +317,7 @@ def create_stateless_router(settings: Settings, ai_service: GeminiDoctorService)
         question = (message.text or "").removeprefix("/ask").strip()
         if not question:
             await message.answer(
-                "✍️ Напишите свой вопрос в ответе на это сообщение (можно прикрепить фото):",
+                "✍️ Напишите свой вопрос (можно прикрепить фото):",
                 reply_markup=ForceReply(selective=True, input_field_placeholder="Опишите симптомы..."),
             )
             return
@@ -295,19 +332,18 @@ def create_stateless_router(settings: Settings, ai_service: GeminiDoctorService)
         raw_path = (callback.data or "")[2:]
         try:
             path = decode_path(raw_path)
-            await render_step(callback, path=path, greeting=(len(path) == 0))
+            # Never repeat welcome greeting when restarting or pressing Back
+            await render_step(callback, path=path, greeting=False)
         except ValueError:
             await callback.answer("Кнопка устарела, начинаю заново")
-            await render_step(callback, path=[], greeting=True)
+            await render_step(callback, path=[], greeting=False)
 
-    @router.callback_query(F.data.startswith("go:") | F.data.startswith("dp:"))
+    @router.callback_query(F.data.startswith("go:"))
     async def cb_generate(callback: CallbackQuery) -> None:
         if not _is_allowed(callback.from_user.id, settings):
             await callback.answer("Нет доступа", show_alert=True)
             return
-        data_str = callback.data or ""
-        deep_mode = data_str.startswith("dp:")
-        raw_path = data_str[3:]
+        raw_path = (callback.data or "")[3:]
         try:
             path = decode_path(raw_path)
             _, answers = replay_path(path)
@@ -315,19 +351,17 @@ def create_stateless_router(settings: Settings, ai_service: GeminiDoctorService)
             await callback.answer("Данные устарели, нажмите /start", show_alert=True)
             return
 
-        await callback.answer("Анализирую симптомы...")
+        await callback.answer("Подбираю рекомендации...")
         if callback.message:
-            if not deep_mode:
-                try:
-                    await callback.message.edit_reply_markup(reply_markup=None)
-                except TelegramBadRequest:
-                    pass
+            try:
+                await callback.message.edit_reply_markup(reply_markup=None)
+            except TelegramBadRequest:
+                pass
             await run_consultation(
                 callback.message,
                 callback.from_user.id,
                 answers,
                 path=path,
-                deep_mode=deep_mode,
             )
 
     @router.callback_query(F.data.startswith("det:"))
@@ -336,15 +370,16 @@ def create_stateless_router(settings: Settings, ai_service: GeminiDoctorService)
             await callback.answer("Нет доступа", show_alert=True)
             return
         raw_path = (callback.data or "")[4:]
+        hidden = _make_hidden_marker("det", raw_path)
         await callback.answer()
         if callback.message:
             await callback.message.answer(
-                f"✍️ Напишите дополнительные детали (возраст, сопутствующие симптомы, принятые лекарства) "
-                f"или отправьте фото ответом на это сообщение.\n<i>[drgood:{html.escape(raw_path)}]</i>",
+                f"✍️ Напишите детали (возраст, температура, принятые лекарства) или отправьте фото:{hidden}",
                 reply_markup=ForceReply(
                     selective=True,
                     input_field_placeholder="Например: 28 лет, температура 37.5...",
                 ),
+                link_preview_options=NO_PREVIEW,
             )
 
     @router.callback_query(F.data.startswith("ask:"))
@@ -353,15 +388,16 @@ def create_stateless_router(settings: Settings, ai_service: GeminiDoctorService)
             await callback.answer("Нет доступа", show_alert=True)
             return
         raw_path = (callback.data or "")[4:]
-        marker = f"\n<i>[drgood:{html.escape(raw_path)}]</i>" if raw_path else ""
+        hidden = _make_hidden_marker("ask", raw_path)
         await callback.answer()
         if callback.message:
             await callback.message.answer(
-                "💬 Напишите ваш дополнительный вопрос (можно с фото) ответом на это сообщение:" + marker,
+                f"💬 Напишите ваш дополнительный вопрос (можно с фото):{hidden}",
                 reply_markup=ForceReply(
                     selective=True,
                     input_field_placeholder="Ваш дополнительный вопрос...",
                 ),
+                link_preview_options=NO_PREVIEW,
             )
 
     @router.message(F.text | F.photo)
@@ -377,16 +413,15 @@ def create_stateless_router(settings: Settings, ai_service: GeminiDoctorService)
         if not user_text and not image_bytes:
             return
 
+        marker_kind, raw_path = _extract_hidden_marker(message.reply_to_message)
         reply_text = (
             (message.reply_to_message.text or message.reply_to_message.caption or "")
             if message.reply_to_message
             else ""
         )
 
-        # Case 1: User replied to "Add details" prompt with [drgood:<path>]
-        marker_match = _PATH_MARKER_RE.search(reply_text)
-        if marker_match and "дополнительные детали" in reply_text.lower():
-            raw_path = marker_match.group(1)
+        # Case 1: User replied to "Add details" prompt
+        if marker_kind == "det":
             try:
                 path = decode_path(raw_path)
                 _, answers = replay_path(path)
@@ -402,23 +437,28 @@ def create_stateless_router(settings: Settings, ai_service: GeminiDoctorService)
             except ValueError:
                 pass
 
-        # Case 2: Follow-up question (from reply text, path marker, or warm container memory)
+        # Case 2: Follow-up question (via hidden marker, direct reply, or warm memory)
         history: list[dict[str, str]] = list(_WARM_HISTORY.get(user_id, []))
         recovered_path: list[int] | None = None
 
-        if marker_match and marker_match.group(1):
+        if marker_kind == "ask" and raw_path:
             try:
-                recovered_path = decode_path(marker_match.group(1))
+                recovered_path = decode_path(raw_path)
                 if not history:
                     _, answers = replay_path(recovered_path)
                     summary = format_symptom_summary(answers)
-                    history = [{"role": "user", "text": f"Симптомы пользователя:\n{summary}"}]
+                    history = [
+                        {
+                            "role": "user",
+                            "text": f"Контекст предыдущего опроса пользователя:\n{summary}",
+                        }
+                    ]
             except ValueError:
                 recovered_path = None
         elif reply_text and not history:
             history = [{"role": "model", "text": reply_text[:3000]}]
 
-        # Case 3: No prior context at all -> treat as a fresh free-text consultation
+        # Case 3: No prior context at all -> fresh consultation
         if not history:
             answers = [
                 {
@@ -439,30 +479,35 @@ def create_stateless_router(settings: Settings, ai_service: GeminiDoctorService)
         if message.bot:
             await message.bot.send_chat_action(message.chat.id, ChatAction.TYPING)
 
-        prompt = user_text or "Посмотри, пожалуйста, это фото в контексте моей текущей проблемы."
+        question_text = user_text or "Посмотри, пожалуйста, это фото в контексте моей текущей проблемы."
+        followup_prompt = (
+            f"Дополнительный вопрос пользователя: {question_text}\n\n"
+            "Ответь сразу по сути, кратко и понятно для чтения с телефона. "
+            "Не здоровайся, не представляйся и не повторяй весь первичный ответ заново."
+        )
         try:
             ai_reply = await ai_service.generate_reply(
                 history=history[-settings.max_history_messages :],
-                user_prompt=prompt,
+                user_prompt=followup_prompt,
                 image_bytes=image_bytes,
             )
         except Exception as exc:  # noqa: BLE001
             logger.exception("Ошибка Gemini API в доп. вопросе")
-            await message.answer(
-                "⚠️ Не удалось получить ответ от нейросети.\n"
-                f"<code>{html.escape(str(exc)[:300])}</code>"
-            )
+            await message.answer("⚠️ Не удалось получить ответ. Попробуйте еще раз через минуту.")
             return
 
-        updated_history = [*history, {"role": "user", "text": prompt}, {"role": "model", "text": ai_reply.text}]
+        updated_history = [
+            *history,
+            {"role": "user", "text": question_text},
+            {"role": "model", "text": ai_reply.text},
+        ]
         _WARM_HISTORY[user_id] = updated_history[-settings.max_history_messages :]
 
         body_html = markdown_to_telegram_html(ai_reply.text)
-        footer = f"\n\n<i>Модель: {html.escape(ai_reply.model_used)}</i>"
         await _send_safe_html(
             message,
-            body_html + footer,
-            reply_markup=_build_post_answer_keyboard(path=recovered_path, show_deep=bool(recovered_path)),
+            body_html,
+            reply_markup=_build_post_answer_keyboard(path=recovered_path),
         )
 
     return router

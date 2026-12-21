@@ -30,17 +30,17 @@ SYMPTOM_STEPS: dict[str, Step] = {
     "root": Step(
         id="root",
         field_label="Главная жалоба",
-        question="🩺 <b>Что вас беспокоит?</b>\nВыберите категорию ниже:",
+        question="🩺 <b>Что вас беспокоит?</b>\nВыберите категорию:",
         columns=2,
         options=(
             Option("pain", "🤕 Боль", next_step="pain_area"),
-            Option("fever", "🌡️ Температура / ОРВИ", next_step="fever_type"),
-            Option("skin", "🩹 Кожа / раздражение", next_step="skin_type"),
-            Option("stomach", "🤢 Живот / пищеварение", next_step="stomach_type"),
-            Option("cardio", "💓 Сердце / давление / дыхание", next_step="cardio_type"),
-            Option("stress", "😴 Сон / стресс / усталость", next_step="stress_type"),
-            Option("injury", "🦴 Травма / ушиб / ожог", next_step="injury_type"),
-            Option("other", "❓ Что-то не так (свой вариант)", next_step=STEP_FREE_TEXT),
+            Option("fever", "🌡️ ОРВИ / Жар", next_step="fever_type"),
+            Option("skin", "🩹 Кожа / Сыпь", next_step="skin_type"),
+            Option("stomach", "🤢 Живот", next_step="stomach_type"),
+            Option("cardio", "💓 Сердце", next_step="cardio_type"),
+            Option("stress", "😴 Сон / Стресс", next_step="stress_type"),
+            Option("injury", "🦴 Травма", next_step="injury_type"),
+            Option("other", "✍️ Свой вопрос", next_step=STEP_FREE_TEXT),
         ),
     ),
     # --- 1. БОЛЬ ---
@@ -56,7 +56,7 @@ SYMPTOM_STEPS: dict[str, Step] = {
             Option("arm", "💪 Рука / плечо", next_step="arm_side"),
             Option("abdomen", "🫄 Живот", next_step="abdomen_zone"),
             Option("chest", "🫀 Грудь", next_step="chest_character", urgent=True),
-            Option("ent_tooth", "🦷 Горло / ухо / зуб / глаз", next_step="ent_zone"),
+            Option("ent_tooth", "🦷 Зуб / горло", next_step="ent_zone"),
         ),
     ),
     "head_zone": Step(
@@ -66,10 +66,10 @@ SYMPTOM_STEPS: dict[str, Step] = {
         columns=2,
         default_next="pain_character",
         options=(
-            Option("forehead", "Лоб / переносица"),
+            Option("forehead", "Лоб / нос"),
             Option("temples", "Виски"),
             Option("occiput", "Затылок"),
-            Option("half", "Одна половина головы"),
+            Option("half", "Половина головы"),
             Option("whole", "Вся голова"),
         ),
     ),
@@ -81,9 +81,9 @@ SYMPTOM_STEPS: dict[str, Step] = {
         default_next="pain_character",
         options=(
             Option("neck", "Шея"),
-            Option("upper_back", "Между лопатками"),
+            Option("upper_back", "Между лопаток"),
             Option("lower_back", "Поясница"),
-            Option("tailbone", "Крестец / копчик"),
+            Option("tailbone", "Копчик"),
         ),
     ),
     "leg_side": Step(
@@ -105,10 +105,10 @@ SYMPTOM_STEPS: dict[str, Step] = {
         columns=2,
         default_next="pain_character",
         options=(
-            Option("hip", "Бедро / тазобедренный сустав"),
+            Option("hip", "Бедро / таз"),
             Option("knee", "Колено"),
             Option("calf", "Голень / икра"),
-            Option("ankle_foot", "Голеностоп / стопа / пятка"),
+            Option("ankle_foot", "Стопа / пятка"),
         ),
     ),
     "arm_side": Step(
@@ -133,7 +133,7 @@ SYMPTOM_STEPS: dict[str, Step] = {
             Option("shoulder", "Плечо"),
             Option("elbow", "Локоть"),
             Option("forearm", "Предплечье"),
-            Option("wrist_hand", "Запястье / кисть / пальцы"),
+            Option("wrist_hand", "Кисть / пальцы"),
         ),
     ),
     "abdomen_zone": Step(
@@ -143,11 +143,11 @@ SYMPTOM_STEPS: dict[str, Step] = {
         columns=2,
         default_next="pain_character",
         options=(
-            Option("upper", "Верх живота (под ребрами)"),
+            Option("upper", "Верх живота"),
             Option("right_lower", "Справа внизу", urgent=True),
             Option("left_lower", "Слева внизу"),
             Option("center", "Вокруг пупка"),
-            Option("whole_belly", "По всему животу"),
+            Option("whole_belly", "Весь живот"),
         ),
     ),
     "chest_character": Step(
@@ -157,7 +157,7 @@ SYMPTOM_STEPS: dict[str, Step] = {
         columns=1,
         default_next="duration",
         options=(
-            Option("pressing", "Давящая, сжимающая, отдает в руку/челюсть", urgent=True),
+            Option("pressing", "Давящая, отдает в руку или челюсть", urgent=True),
             Option("sharp_breath", "Колющая при вдохе или движении"),
             Option("burning", "Жгучая (похожа на изжогу)"),
             Option("aching", "Ноющая, тупая"),
@@ -184,14 +184,14 @@ SYMPTOM_STEPS: dict[str, Step] = {
         options=(
             Option("right", "Справа"),
             Option("left", "Слева"),
-            Option("both", "С обеих сторон"),
+            Option("both", "С обеих"),
         ),
     ),
     "pain_character": Step(
         id="pain_character",
         field_label="Характер боли",
         question="⚡ <b>Какой характер боли?</b>",
-        columns=2,
+        columns=1,
         default_next="duration",
         options=(
             Option("sharp", "Острая / режущая"),
@@ -205,12 +205,12 @@ SYMPTOM_STEPS: dict[str, Step] = {
     "fever_type": Step(
         id="fever_type",
         field_label="Основные симптомы ОРВИ",
-        question="🌡️ <b>Какие симптомы сейчас преобладают?</b>",
-        columns=2,
+        question="🌡️ <b>Какие симптомы преобладают?</b>",
+        columns=1,
         default_next="fever_temp",
         options=(
-            Option("weakness", "Температура и ломота"),
-            Option("runny_nose", "Насморк / заложенность"),
+            Option("weakness", "Температура и ломота в теле"),
+            Option("runny_nose", "Насморк и заложенность носа"),
             Option("cough_dry", "Сухой кашель"),
             Option("cough_wet", "Влажный кашель"),
             Option("sore_throat", "Боль в горле"),
@@ -224,7 +224,7 @@ SYMPTOM_STEPS: dict[str, Step] = {
         columns=2,
         default_next="duration",
         options=(
-            Option("normal", "Нормальная (до 37.2)"),
+            Option("normal", "До 37.2 °C"),
             Option("low_grade", "37.3 – 38.0 °C"),
             Option("high", "38.1 – 39.0 °C"),
             Option("very_high", "Выше 39.0 °C", urgent=True),
@@ -234,14 +234,14 @@ SYMPTOM_STEPS: dict[str, Step] = {
     "skin_type": Step(
         id="skin_type",
         field_label="Тип кожной проблемы",
-        question="🩹 <b>Как выглядит раздражение на коже?</b>",
-        columns=2,
+        question="🩹 <b>Как выглядит раздражение?</b>",
+        columns=1,
         default_next="skin_area",
         options=(
-            Option("redness_rash", "Покраснение / сыпь"),
-            Option("itch_dry", "Зуд / сухость / шелушение"),
-            Option("swelling_blister", "Отек / волдыри / крапивница"),
-            Option("contact_irritation", "Раздражение после химии / крема"),
+            Option("redness_rash", "Покраснение или сыпь"),
+            Option("itch_dry", "Зуд, сухость или шелушение"),
+            Option("swelling_blister", "Отек, волдыри, крапивница"),
+            Option("contact_irritation", "Раздражение от химии / крема"),
             Option("bite", "Укус насекомого"),
         ),
     ),
@@ -251,10 +251,10 @@ SYMPTOM_STEPS: dict[str, Step] = {
         question="📍 <b>Где находится раздражение?</b>",
         columns=2,
         options=(
-            Option("face", "Лицо / губы / веки", next_step="duration"),
+            Option("face", "Лицо / веки", next_step="duration"),
             Option("arm", "Рука / кисть", next_step="skin_side"),
             Option("leg", "Нога / стопа", next_step="skin_side"),
-            Option("torso", "Грудь / живот / спина", next_step="duration"),
+            Option("torso", "Тело / спина", next_step="duration"),
             Option("whole_body", "По всему телу", next_step="duration", urgent=True),
         ),
     ),
@@ -274,14 +274,14 @@ SYMPTOM_STEPS: dict[str, Step] = {
     "stomach_type": Step(
         id="stomach_type",
         field_label="Проблема с пищеварением",
-        question="🤢 <b>Что именно беспокоит с пищеварением?</b>",
-        columns=2,
+        question="🤢 <b>Что беспокоит с пищеварением?</b>",
+        columns=1,
         default_next="stomach_extra",
         options=(
-            Option("nausea_vomit", "Тошнота / рвота"),
-            Option("heartburn", "Изжога / тяжесть"),
-            Option("diarrhea", "Диарея"),
-            Option("constipation", "Запор / вздутие"),
+            Option("nausea_vomit", "Тошнота или рвота"),
+            Option("heartburn", "Изжога или тяжесть"),
+            Option("diarrhea", "Диарея (расстройство)"),
+            Option("constipation", "Запор или вздутие"),
             Option("poisoning", "Подозрение на отравление"),
         ),
     ),
@@ -289,7 +289,7 @@ SYMPTOM_STEPS: dict[str, Step] = {
         id="stomach_extra",
         field_label="Сопутствующие признаки",
         question="🔎 <b>Есть ли температура или резкая боль?</b>",
-        columns=2,
+        columns=1,
         default_next="duration",
         options=(
             Option("none", "Нет, только дискомфорт"),
@@ -307,7 +307,7 @@ SYMPTOM_STEPS: dict[str, Step] = {
         default_next="cardio_context",
         options=(
             Option("high_bp", "Повышенное давление"),
-            Option("low_bp", "Пониженное давление / потемнение в глазах"),
+            Option("low_bp", "Пониженное давление / слабость"),
             Option("tachycardia", "Учащенный пульс / перебои"),
             Option("dyspnea", "Нехватка воздуха / одышка", urgent=True),
             Option("chest_discomfort", "Боль или сдавливание в груди", urgent=True),
@@ -317,12 +317,12 @@ SYMPTOM_STEPS: dict[str, Step] = {
         id="cardio_context",
         field_label="Когда возникло",
         question="⏱️ <b>В какой ситуации это появилось?</b>",
-        columns=2,
+        columns=1,
         default_next="duration",
         options=(
             Option("at_rest", "В полном покое", urgent=True),
             Option("after_load", "После физической нагрузки"),
-            Option("stress", "После стресса / волнения"),
+            Option("stress", "После стресса или волнения"),
             Option("sudden_severe", "Внезапно и очень сильно", urgent=True),
         ),
     ),
@@ -331,12 +331,12 @@ SYMPTOM_STEPS: dict[str, Step] = {
         id="stress_type",
         field_label="Состояние",
         question="😴 <b>Что беспокоит больше всего?</b>",
-        columns=2,
+        columns=1,
         default_next="duration",
         options=(
             Option("insomnia", "Трудно уснуть / плохой сон"),
             Option("fatigue", "Постоянная усталость"),
-            Option("anxiety", "Тревога / паническая атака"),
+            Option("anxiety", "Тревога или паника"),
             Option("dizziness", "Головокружение / слабость"),
         ),
     ),
@@ -345,11 +345,11 @@ SYMPTOM_STEPS: dict[str, Step] = {
         id="injury_type",
         field_label="Тип травмы",
         question="🦴 <b>Какая травма произошла?</b>",
-        columns=2,
+        columns=1,
         default_next="injury_area",
         options=(
             Option("bruise_sprain", "Ушиб или растяжение"),
-            Option("cut", "Порез / ссадина"),
+            Option("cut", "Порез или ссадина"),
             Option("burn", "Бытовой ожог"),
             Option("fracture", "Подозрение на перелом / вывих", urgent=True),
         ),
@@ -363,7 +363,7 @@ SYMPTOM_STEPS: dict[str, Step] = {
             Option("head", "Голова", next_step="duration", urgent=True),
             Option("arm", "Рука / кисть", next_step="injury_side"),
             Option("leg", "Нога / стопа", next_step="injury_side"),
-            Option("torso", "Туловище / спина", next_step="duration"),
+            Option("torso", "Тело / спина", next_step="duration"),
         ),
     ),
     "injury_side": Step(
@@ -386,7 +386,7 @@ SYMPTOM_STEPS: dict[str, Step] = {
         columns=2,
         default_next="severity",
         options=(
-            Option("just_now", "Только что (до 1 часа)"),
+            Option("just_now", "До 1 часа"),
             Option("hours", "Несколько часов"),
             Option("1_3_days", "1–3 дня"),
             Option("4_7_days", "4–7 дней"),
@@ -396,14 +396,14 @@ SYMPTOM_STEPS: dict[str, Step] = {
     "severity": Step(
         id="severity",
         field_label="Выраженность",
-        question="📊 <b>Насколько сильно это беспокоит?</b>",
+        question="📊 <b>Насколько сильно беспокоит?</b>",
         columns=2,
         default_next=STEP_DETAILS,
         options=(
-            Option("mild", "🟢 Легко (терпимо)"),
-            Option("moderate", "🟡 Умеренно (мешает делам)"),
+            Option("mild", "🟢 Легко"),
+            Option("moderate", "🟡 Умеренно"),
             Option("severe", "🟠 Сильно"),
-            Option("unbearable", "🔴 Невыносимо / резко хуже", urgent=True),
+            Option("unbearable", "🔴 Невыносимо", urgent=True),
         ),
     ),
 }
@@ -469,4 +469,3 @@ def replay_path(indices: list[int]) -> tuple[str, list[dict[str, str]]]:
         )
         current_step_id = resolve_next_step(step, opt)
     return current_step_id, answers
-

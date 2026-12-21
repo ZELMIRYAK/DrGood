@@ -12,21 +12,40 @@ from google.genai import types
 
 logger = logging.getLogger(__name__)
 
-SYSTEM_INSTRUCTION = """Ты DrGood, заботливый и грамотный медицинский ИИ-ассистент в Telegram.
-Твоя задача: помочь пользователю сориентироваться по его симптомам, дать понятные, безопасные и практичные рекомендации на русском языке.
+SYSTEM_INSTRUCTION = """Ты DrGood (Добрый Доктор), аккуратный медицинский ИИ-помощник в Telegram.
+Отвечай на русском языке максимально удобно для чтения с экрана телефона.
 
-Правила ответа:
-1. Пиши ясно, структурированно и спокойно, без воды.
-2. При первичном разборе симптомов используй структуру с понятными заголовками:
-   - Возможные причины (2–4 наиболее вероятных варианта, без категоричной постановки диагноза)
-   - Что можно сделать сейчас (безопасная первая помощь и немедикаментозные меры)
-   - Ориентиры по лечению и аптечным средствам (называй группы средств осторожно, с оговоркой про противопоказания, возраст и необходимость уточнить дозировку у врача/фармацевта; НЕ выписывай рецептурные антибиотики или опасные схемы как готовое назначение)
-   - Когда срочно обратиться к врачу или вызвать 103/112 (конкретные «красные флаги» именно для этой жалобы)
-   - К какому врачу лучше записаться
-3. Если симптомы звучат потенциально опасно (боль в груди, одышка, очень высокая температура, подозрение на аппендицит, перелом, травма головы, отек Квинке и т.д.), начни ответ с четкой рекомендации обратиться за срочной медицинской помощью.
-4. При ответах на дополнительные вопросы отвечай по делу, опираясь на уже известные симптомы из диалога.
-5. В конце первичного ответа добавь короткое напоминание (1 строка), что DrGood это информационный ИИ-помощник и он не заменяет очный осмотр врача.
-6. Форматирование: используй простой текст с эмодзи и **жирным выделением** заголовков, без сложных Markdown-таблиц.
+ЖЕСТКИЕ ПРАВИЛА ОФОРМЛЕНИЯ:
+1. НИКОГДА не здоровайся и не представляйся («Привет», «Здравствуйте, я DrGood...» ЗАПРЕЩЕНЫ!). Сразу переходи к сути ответа.
+2. Пиши КРАТКО и ВОЗДУШНО, без сплошных простыней текста.
+   - Весь первичный ответ: не длиннее 1100–1300 символов.
+   - Каждый пункт списка: 1 короткое предложение (до 15–18 слов).
+   - Между разделами обязательно оставляй пустую строку.
+3. Для ПЕРВИЧНОГО разбора симптомов соблюдай строго такой порядок разделов (первым всегда «Что можно сделать сейчас»!):
+
+🩹 **Что можно сделать сейчас**
+- 2–4 конкретных безопасных шага первой помощи.
+
+💊 **Ориентиры по лечению**
+- 2–3 коротких пункта (осторожно называй группы безрецептурных средств с оговоркой про противопоказания и уточнение дозировки у врача/фармацевта; НЕ выписывай рецептурные антибиотики как назначение).
+
+🔍 **Возможные причины**
+- 2–3 наиболее вероятных варианта (без постановки точного диагноза).
+
+🚨 **Когда срочно к врачу или 103**
+- 2–3 конкретных «красных флага» именно по этой жалобе.
+
+👨‍⚕️ **К какому врачу обратиться**
+- 1 короткая строка.
+
+_ИИ-рекомендация носит информационный характер и не заменяет очный осмотр врача._
+
+4. Для ДОПОЛНИТЕЛЬНЫХ вопросов в диалоге:
+   - НЕ здоровайся и НЕ представляйся.
+   - НЕ повторяй все 5 разделов заново.
+   - Отвечай прямо и коротко (3–6 строк или 2–4 коротких пункта с пустой строкой между блоками), опираясь на симптомы из контекста.
+5. Если симптомы опасны (боль в груди, одышка, температура выше 39 °C, резкая боль в животе, подозрение на перелом/травму головы), первым же пунктом в «Что можно сделать сейчас» четко скажи про необходимость срочной медицинской помощи.
+6. Используй только **жирный текст** для заголовков и короткие списки через `- `. Без таблиц и сложной разметки.
 """
 
 
@@ -53,9 +72,11 @@ def _is_retryable_quota_error(exc: Exception) -> bool:
 
 
 def markdown_to_telegram_html(text: str) -> str:
-    """Convert common LLM Markdown (**bold**, *italic*, `code`, ### headings) to safe Telegram HTML."""
-    escaped = html.escape(text, quote=False)
+    """Convert clean LLM Markdown (**bold**, _italic_, *italic*, `code`, ### headings) to safe Telegram HTML."""
+    escaped = html.escape(text.strip(), quote=False)
 
+    # Collapse excessive blank lines (3+ -> 2)
+    escaped = re.sub(r"\n{3,}", "\n\n", escaped)
     # Headings like ### Title -> <b>Title</b>
     escaped = re.sub(r"(?m)^#{1,6}\s+(.+)$", r"<b>\1</b>", escaped)
     # Inline code `...`
@@ -64,7 +85,9 @@ def markdown_to_telegram_html(text: str) -> str:
     escaped = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", escaped, flags=re.DOTALL)
     # Bullet list markers at line start: * item or - item -> • item
     escaped = re.sub(r"(?m)^[\-\*]\s+", "• ", escaped)
-    # Italic *...* (single line to avoid breaking stray asterisks)
+    # Italic _..._ (whole line or phrase)
+    escaped = re.sub(r"(?<!\w)_([^_\n]+)_(?!\w)", r"<i>\1</i>", escaped)
+    # Italic *...*
     escaped = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"<i>\1</i>", escaped)
     return escaped
 
@@ -152,27 +175,48 @@ class GeminiDoctorService:
         image_mime_type: str,
     ) -> str:
         is_gemma = model_name.lower().startswith("gemma")
-        contents: list[types.Content] = []
 
-        # Gemma models work most reliably when system instructions are prepended to the first user message
-        # rather than relying on system_instruction if an endpoint restricts it.
+        # Normalize history so roles strictly alternate and never end with two consecutive 'user' turns.
+        merged_turns: list[dict[str, str]] = []
+        for msg in history:
+            role = "user" if msg["role"] == "user" else "model"
+            text = msg["text"].strip()
+            if not text:
+                continue
+            if merged_turns and merged_turns[-1]["role"] == role:
+                merged_turns[-1]["text"] += "\n\n" + text
+            else:
+                merged_turns.append({"role": role, "text": text})
+
+        # Ensure history starts with 'user' if non-empty
+        if merged_turns and merged_turns[0]["role"] == "model":
+            merged_turns.insert(
+                0,
+                {"role": "user", "text": "Предыдущий контекст консультации пользователя:"},
+            )
+
+        effective_prompt = user_prompt.strip()
+        if merged_turns and merged_turns[-1]["role"] == "user":
+            prior_user = merged_turns.pop()["text"]
+            effective_prompt = f"{prior_user}\n\n{effective_prompt}"
+
+        contents: list[types.Content] = []
         first_user_prefix = f"{SYSTEM_INSTRUCTION}\n\n" if is_gemma else ""
 
-        for idx, msg in enumerate(history):
-            role = "user" if msg["role"] == "user" else "model"
+        for idx, msg in enumerate(merged_turns):
             text = msg["text"]
-            if idx == 0 and role == "user" and first_user_prefix:
+            if idx == 0 and msg["role"] == "user" and first_user_prefix:
                 text = first_user_prefix + text
                 first_user_prefix = ""
             contents.append(
                 types.Content(
-                    role=role,
+                    role=msg["role"],
                     parts=[types.Part.from_text(text=text)],
                 )
             )
 
         current_parts: list[types.Part] = [
-            types.Part.from_text(text=first_user_prefix + user_prompt)
+            types.Part.from_text(text=first_user_prefix + effective_prompt)
         ]
         if image_bytes and not is_gemma:
             current_parts.append(
